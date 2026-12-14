@@ -53,16 +53,36 @@ def _url_host(url) -> str:
     return host[4:] if host.startswith("www.") else host
 
 
-def load_real_queries(path: str, emb_column: str, limit: int) -> list:
+def _read_separate_qrels(qrels_path: str) -> dict:
+    """Read a BEIR-style judgments file: one row per (query_id, corpus_id, score).
+
+    Returns {query_id: {corpus_id: score}}. Ids are matched as strings.
+    """
+    table = pq.read_table(qrels_path, columns=["query_id", "corpus_id", "score"]).to_pydict()
+    qrels = {}
+    for query_id, corpus_id, score in zip(table["query_id"], table["corpus_id"], table["score"]):
+        qrels.setdefault(str(query_id), {})[str(corpus_id)] = int(score)
+    return qrels
+
+
+def load_real_queries(path: str, emb_column: str, limit: int, qrels_path: str = None) -> list:
     """Load real queries (text + embedding + optional qrels) from a local parquet file.
 
-    Expected columns: ``_id``, ``text``, ``<emb_column>``; ``qrels`` is optional and
-    holds ``[[doc_id, grade], ...]`` as in CohereLabs/msmarco-v2.1-embed-english-v3.
+    Expected columns: ``_id``, ``text``, ``<emb_column>``. Judgments come from one of:
+      * a ``qrels`` column on the queries, ``[[doc_id, grade], ...]``, as in
+        CohereLabs/msmarco-v2.1-embed-english-v3, or
+      * ``qrels_path``, a separate file with one row per judgment
+        (``query_id``, ``corpus_id``, ``score``), as in CohereLabs/beir-embed-english-v3.
     Queries with qrels come first so a ``num_queries`` cap keeps the judged ones.
     """
     cols = pq.read_schema(path).names
     wanted = [c for c in ("_id", "text", emb_column, "qrels") if c in cols]
     rows = pq.read_table(path, columns=wanted).to_pylist()
+    separate = _read_separate_qrels(qrels_path) if qrels_path else None
+    if separate is not None:
+        for r in rows:
+            judgments = separate.get(str(r["_id"]))
+            r["qrels"] = list(judgments.items()) if judgments else None
     rows.sort(key=lambda r: not r.get("qrels"))
     queries = []
     for r in rows[:limit]:
@@ -77,6 +97,22 @@ def load_real_queries(path: str, emb_column: str, limit: int) -> list:
     judged = sum(1 for q in queries if "qrels" in q)
     logger.info(f"Loaded {len(queries):,} real queries from {path!r} ({judged:,} with qrels)")
     return queries
+
+
+def hub_filename(remote_path: str, repo_id: str = None) -> str:
+    """Path of a file inside its HuggingFace dataset repo.
+
+    ``remote_path`` is a full HfFileSystem path, ``datasets/<owner>/<repo>/<folders>/<file>``.
+    The file sits in the repo at whatever follows ``datasets/<repo_id>/``, which can be more
+    than one folder deep (BEIR: ``nq/corpus/0000.parquet``). When ``repo_id`` is not given,
+    or the path does not start with it, the last two path parts are used, which is what the
+    one-folder layouts (``data/...``, ``en/...``) need.
+    """
+    if repo_id:
+        prefix = f"datasets/{repo_id}/"
+        if remote_path.startswith(prefix):
+            return remote_path[len(prefix):]
+    return "/".join(remote_path.split("/")[-2:])
 
 
 def _format_count(n: int) -> str:
@@ -170,6 +206,8 @@ class ParquetBulkParamReader:
         # Real queries: a parquet file with text + embedding (+ optional qrels).
         # When unset, queries are sampled from the corpus as before.
         self.real_queries_file = params.get("real_queries_file")
+        # BEIR-style datasets keep judgments in their own file instead of a qrels column.
+        self.real_qrels_file = params.get("real_qrels_file")
 
         self._partition_index = 0
         self._total_partitions = 1
@@ -199,6 +237,7 @@ class ParquetBulkParamReader:
         p.include_pid = self.include_pid
         p.derived_fields = self.derived_fields
         p.real_queries_file = self.real_queries_file
+        p.real_qrels_file = self.real_qrels_file
         p._partition_index = partition_index
         p._total_partitions = total_partitions
         # Divide the total doc count evenly; last partition absorbs the remainder.
@@ -248,7 +287,7 @@ class ParquetBulkParamReader:
         return "_id" if "_id" in available_columns else "id"
 
     def _get_local_cached_path(self, remote_file_path: str) -> str:
-        relative_path = "/".join(remote_file_path.split("/")[-2:])
+        relative_path = hub_filename(remote_file_path, self.repo_id)
         return hf_hub_download(
             repo_id=self.repo_id,
             filename=relative_path,
@@ -359,7 +398,8 @@ class ParquetBulkParamReader:
         # Real queries replace corpus-sampled ones; GT is still computed over the corpus.
         if build_gt and self.real_queries_file:
             BENCHMARK_STATE["sample_queries"].extend(
-                load_real_queries(self.real_queries_file, self.field_name, self.num_queries)
+                load_real_queries(self.real_queries_file, self.field_name, self.num_queries,
+                                  qrels_path=self.real_qrels_file)
             )
 
         # Find the first file that contains _start_doc.

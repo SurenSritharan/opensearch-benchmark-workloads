@@ -19,6 +19,7 @@
 {%- if derived_fields is defined %}"derived_fields": {{ derived_fields | tojson }},{% endif %}
 {%- if include_pid is defined %}"include_pid": {{ include_pid | tojson }},{% endif %}
 {%- if real_queries_file is defined %}"real_queries_file": "{{ real_queries_file }}",{% endif %}
+{%- if real_qrels_file is defined %}"real_qrels_file": "{{ real_qrels_file }}",{% endif %}
 {%- endmacro -%}
 {#- Search params shared by every vector-search-reader task. -#}
 {%- macro search_extras() -%}
