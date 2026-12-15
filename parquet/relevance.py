@@ -44,19 +44,35 @@ def dedupe_preserving_order(ids):
     return out
 
 
-def ndcg_at_k(ranked_ids, qrels: dict, k: int = 10) -> float:
-    """Graded NDCG@k with the standard 2^rel - 1 gain (as in BEIR / trec_eval).
+GAINS = {
+    # 2^rel - 1: the common textbook form (and what this workload has always used).
+    "exponential": lambda rel: 2 ** rel - 1,
+    # rel: what trec_eval's ndcg_cut computes, and what BEIR reports through pytrec_eval.
+    "linear": lambda rel: rel,
+}
+
+
+def ndcg_at_k(ranked_ids, qrels: dict, k: int = 10, gain: str = "exponential") -> float:
+    """Graded NDCG@k.
+
+    ``gain`` picks the gain for a judged grade. The two forms agree when judgments are
+    binary (grade 1 gives 1 either way), and differ once grades exceed 1. Published BEIR
+    numbers use trec_eval's linear gain, so pass ``gain="linear"`` to compare with them.
+    Grades of 0 or below add no gain and are left out of the ideal ranking, as in trec_eval.
 
     ``ranked_ids`` must already be mapped to qrel ids and de-duplicated, so a
     document split into many passages is only credited once.
     """
+    if gain not in GAINS:
+        raise ValueError(f"unknown ndcg gain {gain!r}; use one of {sorted(GAINS)}")
+    gain_of = GAINS[gain]
     dcg = 0.0
     for rank, doc_id in enumerate(ranked_ids[:k]):
         rel = qrels.get(doc_id, 0)
         if rel > 0:
-            dcg += (2 ** rel - 1) / math.log2(rank + 2)
+            dcg += gain_of(rel) / math.log2(rank + 2)
     ideal = sorted((g for g in qrels.values() if g > 0), reverse=True)[:k]
-    idcg = sum((2 ** g - 1) / math.log2(rank + 2) for rank, g in enumerate(ideal))
+    idcg = sum(gain_of(g) / math.log2(rank + 2) for rank, g in enumerate(ideal))
     return dcg / idcg if idcg > 0 else 0.0
 
 
