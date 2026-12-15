@@ -805,6 +805,11 @@ class VectorSearchParamReader:
         # Hits must return the original dataset id (a stored field) for qrels lookup.
         self.pid_field = params.get("pid_field", "pid")
         self.qrel_id_separator = params.get("qrel_id_separator", "")
+        # How a judged grade becomes gain. "exponential" (2^rel - 1) is the default and the
+        # historical behaviour; "linear" matches trec_eval and published BEIR numbers.
+        self.ndcg_gain = params.get("ndcg_gain", "exponential")
+        if self.ndcg_gain not in ("exponential", "linear"):
+            raise ValueError(f"ndcg_gain {self.ndcg_gain!r} not in ('exponential', 'linear')")
         self.ndcg_summary_file = params.get("ndcg_summary_file")
         self._cursor = 0
         self._query_indices = None  # set by partition(); None means round-robin
@@ -839,7 +844,7 @@ class VectorSearchParamReader:
             )
             self._relevance = RelevanceAccumulator(summary, {
                 "index": self.index_name, "search_mode": self.search_mode,
-                "k": self.k, "filter": bool(self.filter_body), "judged_queries": judged,
+                "k": self.k, "filter": bool(self.filter_body), "judged_queries": judged, "ndcg_gain": self.ndcg_gain,
             })
             logger.info(f"[relevance] {judged} judged queries; NDCG@10 summary -> {summary}")
 
@@ -859,6 +864,7 @@ class VectorSearchParamReader:
         p.filter_mode = self.filter_mode
         p.pid_field = self.pid_field
         p.qrel_id_separator = self.qrel_id_separator
+        p.ndcg_gain = self.ndcg_gain
         p.ndcg_summary_file = self.ndcg_summary_file
         p._relevance = self._relevance
         queries = BENCHMARK_STATE["sample_queries"]
@@ -923,6 +929,7 @@ class VectorSearchParamReader:
                 "qrels": query_item["qrels"],
                 "pid_field": self.pid_field,
                 "separator": self.qrel_id_separator,
+                "gain": self.ndcg_gain,
             }
         return result
 

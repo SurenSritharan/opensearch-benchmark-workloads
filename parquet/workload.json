@@ -26,6 +26,7 @@
 {%- if filter_body is defined %}"filter_body": {{ filter_body | tojson }},{% endif %}
 {%- if filter_mode is defined %}"filter_mode": "{{ filter_mode }}",{% endif %}
 {%- if qrel_id_separator is defined %}"qrel_id_separator": "{{ qrel_id_separator }}",{% endif %}
+{%- if ndcg_gain is defined %}"ndcg_gain": "{{ ndcg_gain }}",{% endif %}
 {%- if ndcg_summary_file is defined %}"ndcg_summary_file": "{{ ndcg_summary_file }}",{% endif %}
 {%- endmacro -%}
 {

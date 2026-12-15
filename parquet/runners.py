@@ -59,7 +59,7 @@ class VectorSearchWithNdcg(Query):
                 qrel_doc_id(str(h.get("_source", {}).get(pid_field, h["_id"])), relevance["separator"])
                 for h in hits
             )
-            score = ndcg_at_k(ranked, relevance["qrels"], 10)
+            score = ndcg_at_k(ranked, relevance["qrels"], 10, relevance.get("gain", "exponential"))
             result["ndcg@10"] = score
             relevance["accumulator"].add(relevance["query_id"], score)
         return result
