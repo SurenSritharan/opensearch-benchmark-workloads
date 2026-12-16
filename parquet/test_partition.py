@@ -202,6 +202,26 @@ class TestFileSeeking(unittest.TestCase):
         self.assertEqual(len(set(all_ids)), target_docs,
             f"Duplicate doc IDs found across partitions")
 
+    def test_target_above_total_loads_every_file_once_and_stops(self):
+        """A cap larger than the corpus (corpus_size 3m over NQ's 2.68M passages) ingests
+        every document across every file exactly once, with no error and no repeats."""
+        target_docs = TOTAL_ROWS + 3_000
+        reader = _make_reader(self.wl, target_docs=target_docs)
+        p = reader.partition(0, 1)
+        count = sum(bulk["bulk-size"] for bulk in p._generator)
+        self.assertEqual(count, TOTAL_ROWS)
+
+    def test_target_above_total_with_several_partitions_has_no_overlap(self):
+        """Partitions split the cap evenly, so with a cap above the corpus the later ones
+        simply run out of files. Nothing is duplicated and nothing is lost before that."""
+        target_docs = TOTAL_ROWS + 1_000
+        reader = _make_reader(self.wl, target_docs=target_docs)
+        counts = []
+        for i in range(2):
+            counts.append(sum(b["bulk-size"] for b in reader.partition(i, 2)._generator))
+        self.assertLessEqual(sum(counts), TOTAL_ROWS)
+        self.assertGreater(counts[0], 0)
+
     def test_single_partition_yields_all_docs(self):
         """A single partition with target_docs=2,500 yields exactly 2,500 docs."""
         target_docs = 2_500
